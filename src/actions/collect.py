@@ -232,7 +232,7 @@ class CollectAction:
                                       f"Validation: {result_hash} != {optimization.result_hash}\n"
                                       f"Cardinality: {original_query.result_cardinality} {cardinality_equality} {optimization.result_cardinality}\n"
                                       f"Reproducer original: {original_query.query}\n"
-                                      f"Reproducer optimization: /*+ {optimization.explain_hints} */ {optimization.query}\n")
+                                      f"Reproducer optimization: {optimization.get_query()}\n")
 
                 if self.config.exit_on_fail:
                     exit(1)

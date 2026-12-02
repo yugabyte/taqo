@@ -22,6 +22,8 @@ WITH_ORDINALITY = r"[Ww][Ii][Tt][Hh]\s*[Oo][Rr][Dd][Ii][Nn][Aa][Ll][Ii][Tt][yY]\
 # entire result set into memory at once.
 FETCH_BATCH_SIZE = 1000
 
+NO_EXECUTION_TIME = -1
+
 
 def current_milli_time():
     return (time.time_ns() // 1_000) / 1_000
@@ -187,12 +189,12 @@ def calculate_avg_execution_time(cur,
                 # evaluate test query without analyze and collect result hash
                 # using first iteration as a result collecting step
                 # even if EXPLAIN ANALYZE is explain query
-                query.parameters = evaluate_sql(cur, query.get_query())
+                query.parameters = evaluate_sql(cur, query.get_query(), raise_errors=True)
                 query.result_cardinality, query.result_hash = \
                     get_result_for_consistency_check(cur, is_dml, has_order_by, has_limit)
             else:
                 if iteration < num_warmup:
-                    query.parameters = evaluate_sql(cur, query_str)
+                    query.parameters = evaluate_sql(cur, query_str, raise_errors=True)
                     drain_result(cur, measured_returns_rowcount)
                 else:
                     if not with_analyze and not execution_plan_collected:
@@ -204,7 +206,7 @@ def calculate_avg_execution_time(cur,
 
                     start_time = current_milli_time()
 
-                    evaluate_sql(cur, query_str)
+                    evaluate_sql(cur, query_str, raise_errors=True)
                     config.logger.debug("SQL >> Getting results")
 
                     if with_analyze:
@@ -221,6 +223,11 @@ def calculate_avg_execution_time(cur,
             query.error_message = f"Timeout: {qc}".strip()
             config.logger.debug(
                 f"Skipping optimization due to timeout limitation:\n{query_str}")
+            return False
+        except psycopg2.errors.ConfigurationLimitExceeded as cle:
+            query.execution_time_ms = NO_EXECUTION_TIME
+            query.error_message = f"{type(cle).__name__}: {cle}".strip()
+            config.logger.warning(f"Skipping optimization due to configuration limit {cle}:\n{query_str}")
             return False
         except psycopg2.errors.DatabaseError as ie:
             # Some serious problem occurred - probably an issue
@@ -247,6 +254,14 @@ def calculate_avg_execution_time(cur,
             if iteration >= num_warmup:
                 actual_evaluations += 1
 
+    if with_analyze and NO_EXECUTION_TIME in execution_times:
+        query.execution_times = execution_times
+        query.execution_time_ms = NO_EXECUTION_TIME
+        query.error_message = "No Execution Time in EXPLAIN ANALYZE output"
+        query.execution_plan = sut_database.get_execution_plan(execution_plans[-1][1])
+        config.logger.error(f"{query.error_message}\nSQL query:\n{query_str}")
+        return False
+
     # Outlier detection: remove noisy results and run replacement iterations
     all_execution_times = list(execution_times)
     max_additional_runs = 5
@@ -272,11 +287,14 @@ def calculate_avg_execution_time(cur,
                 sut_database.prepare_query_execution(cur, query)
 
                 start_time = current_milli_time()
-                evaluate_sql(cur, query_str)
+                evaluate_sql(cur, query_str, raise_errors=True)
 
                 if with_analyze:
                     _, result = get_result(cur, measured_returns_rowcount, separator="\n")
                     new_time = extract_execution_time_from_analyze(result)
+                    if new_time == NO_EXECUTION_TIME:
+                        rerun_failed = True
+                        break
                     execution_plans.append((new_time, result))
                 else:
                     drain_result(cur, measured_returns_rowcount)
@@ -377,7 +395,7 @@ def query_is_dml(query_str_lower):
 
 
 def extract_execution_time_from_analyze(result):
-    extracted = -1
+    extracted = NO_EXECUTION_TIME
     # anchor to line start so the top-level total is matched, not the
     # "Storage ... Execution Time" lines that DIST plans add
     matches = re.findall(r"^Execution\sTime:\s(\d+\.\d+)\sms", result, re.MULTILINE)
@@ -520,7 +538,8 @@ def get_alias_table_names(sql_str, tables_in_sut):
     return table_objects_in_query
 
 
-def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_exceptions: bool = False):
+def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_exceptions: bool = False,
+                 raise_errors: bool = False):
     # TODO https://github.com/yugabyte/yugabyte-db/issues/21041
     force_warning = force_warning or ("analyze" in sql.lower() and "explain" not in sql.lower())
 
@@ -554,6 +573,9 @@ def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_except
 
             if config.exit_on_fail:
                 exit(1)
+
+            if raise_errors:
+                raise
         except psycopg2.OperationalError as oe:
             _safe_rollback(cur.connection)
 
@@ -566,6 +588,9 @@ def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_except
 
             if config.exit_on_fail:
                 exit(1)
+
+            if raise_errors:
+                raise
         except Exception as e:
             _safe_rollback(cur.connection)
 
@@ -607,6 +632,9 @@ def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_except
 
             if config.exit_on_fail:
                 exit(1)
+
+            if raise_errors:
+                raise
         except psycopg2.OperationalError as oe:
             _safe_rollback(cur.connection)
 
@@ -619,6 +647,9 @@ def evaluate_sql(cur: cursor, sql: str, force_warning: bool = False, mute_except
 
             if config.exit_on_fail:
                 exit(1)
+
+            if raise_errors:
+                raise
         except Exception as e:
             _safe_rollback(cur.connection)
 
