@@ -392,7 +392,7 @@ SELECT obj_type, obj_name,
 	    True AS show_node, NULL AS other_info
 	    FROM pg_catalog.pg_extension x
 	    JOIN pg_catalog.pg_namespace n on x.extnamespace=n.oid
-	    join pg_catalog.pg_available_extensions() e(name, default_version, comment) ON x.extname=e.name
+	    join pg_catalog.pg_available_extensions e ON x.extname=e.name
 	    UNION
 	    SELECT 'collation' AS obj_type, c.collname AS obj_name, ':schema.'||n.oid||':/' || n.nspname || '/:collation.'||c.oid||':/' || c.collname AS obj_path, n.nspname AS schema_name,
 	    True AS show_node, NULL AS other_info

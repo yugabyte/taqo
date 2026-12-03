@@ -1,3 +1,3 @@
-SELECT pg_catalog.current_setting('lc_ctype') as cname
+SELECT datctype as cname FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()
 	UNION
-	SELECT pg_catalog.current_setting('lc_collate') as cname
+	SELECT datcollate as cname FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()

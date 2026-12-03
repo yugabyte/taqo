@@ -26,6 +26,8 @@ ENABLE_DEBUG_HINTING = "SET pg_hint_plan.debug_print = ON;"
 CLIENT_MESSAGES_TO_LOG = "SET client_min_messages TO log;"
 DEBUG_MESSAGE_LEVEL = "SET pg_hint_plan.message_level = debug;"
 
+LEADING_HINT_BLOCK = re.compile(r"^\s*/\*\+(.*?)\*/\s*", re.DOTALL)
+
 PLAN_CLEANUP_REGEX = r"\s\(actual time.*\)|\s\(never executed\)|\s\(cost.*\)|" \
                      r"\sMemory:.*|Planning Time.*|Execution Time.*|Peak Memory Usage.*|" \
                      r"Storage Read Requests:.*|Storage Read Execution Time:.*|Storage Write Requests:.*|" \
@@ -304,25 +306,31 @@ class Leading:
         return table_scan_hints
 
 
+def with_hints(query: str, *hints: str) -> str:
+    # pg_hint_plan on PG19 rejects a second /*+ */ block, so the query's own leading
+    # block is merged into one; it goes last so its hints win on conflict
+    match = LEADING_HINT_BLOCK.match(query)
+    own_hints, body = (match.group(1).strip(), query[match.end():]) if match else ("", query)
+    merged = " ".join(hint.strip() for hint in (*hints, own_hints) if hint and hint.strip())
+
+    return f"/*+ {merged} */ {body}" if merged else query
+
+
 @dataclasses.dataclass
 class PostgresQuery(Query):
     execution_plan: 'PostgresExecutionPlan' = None
     optimizations: List['PostgresOptimization'] = None
     pinned_hints: str = ""
 
-    def get_debug_hints(self):
-        hints = " ".join(filter(None, [self.optimizer_tips.debug_hints, self.pinned_hints]))
-        return f"/*+ {hints} */ " if hints else ""
-
     def get_query(self):
-        return f"{self.get_debug_hints()}{self.query}"
+        return with_hints(self.query, self.optimizer_tips.debug_hints, self.pinned_hints)
 
     def get_explain(self, explain_clause: str = None, options: List[ExplainFlags] = None):
         explain = super().get_explain(explain_clause, options)
         if not self.pinned_hints:
             return explain
 
-        return f"{explain.removesuffix(self.query)}/*+ {self.pinned_hints} */ {self.query}"
+        return f"{explain.removesuffix(self.query)}{with_hints(self.query, self.pinned_hints)}"
 
     def compare_plans(self, query: Type['Query']):
         if (self.cost_off_explain and self.cost_off_explain.is_present() and
@@ -396,7 +404,7 @@ class PostgresOptimization(PostgresQuery, Optimization):
     execution_plan: 'PostgresExecutionPlan' = None
 
     def get_default_tipped_query(self):
-        return f"/*+ {self.optimizer_tips.debug_hints} {self.explain_hints} */ {self.query}"
+        return with_hints(self.query, self.optimizer_tips.debug_hints, self.explain_hints)
 
     def get_query(self):
         return self.get_default_tipped_query()
