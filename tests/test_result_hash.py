@@ -45,14 +45,16 @@ class ResultHashTest(unittest.TestCase):
     def test_cell_boundaries_matter(self):
         self.assertTrue(reports_inconsistency([(1, 23)], [(12, 3)]))
 
+    def test_row_boundaries_matter(self):
+        self.assertTrue(reports_inconsistency([(1, 2), (34, 5)], [(1, 23), (4, 5)]))
+        self.assertTrue(reports_inconsistency([(1,), (23,)], [(12,), (3,)]))
+
     def test_row_order_does_not_matter(self):
         self.assertFalse(reports_inconsistency([(1, 2), (3, None), (3, 4)], [(3, 4), (1, 2), (3, None)]))
 
-    def test_ordered_and_single_column_hashes_are_unchanged(self):
+    def test_ordered_hash_is_unchanged(self):
         ordered = measure([(2, "b"), (1, "a")], "SELECT a, b FROM t ORDER BY a DESC", has_order_by=True)
-        single = measure([(2,), (1,)], "SELECT a FROM t")
         self.assertEqual(ordered.result_hash, hashlib.md5(b"2b1a").hexdigest())
-        self.assertEqual(single.result_hash, hashlib.md5(b"12").hexdigest())
 
 
 if __name__ == "__main__":

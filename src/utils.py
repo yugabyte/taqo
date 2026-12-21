@@ -22,6 +22,7 @@ WITH_ORDINALITY = r"[Ww][Ii][Tt][Hh]\s*[Oo][Rr][Dd][Ii][Nn][Aa][Ll][Ii][Tt][yY]\
 # entire result set into memory at once.
 FETCH_BATCH_SIZE = 1000
 CELL_SEPARATOR = "\x1f"
+ROW_TERMINATOR = "\x1e"
 
 
 def current_milli_time():
@@ -70,7 +71,7 @@ def get_result_for_consistency_check(cur, is_dml: bool, has_order_by: bool, has_
     while rows := cur.fetchmany(FETCH_BATCH_SIZE):
         for row in rows:
             cardinality += 1
-            str_result.append(CELL_SEPARATOR.join(str(column_value) for column_value in row))
+            str_result.append(CELL_SEPARATOR.join(str(column_value) for column_value in row) + ROW_TERMINATOR)
 
     str_result.sort()
     md5 = hashlib.md5()
