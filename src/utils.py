@@ -21,6 +21,7 @@ WITH_ORDINALITY = r"[Ww][Ii][Tt][Hh]\s*[Oo][Rr][Dd][Ii][Nn][Aa][Ll][Ii][Tt][yY]\
 # Batch size for streaming result rows from the cursor without loading the
 # entire result set into memory at once.
 FETCH_BATCH_SIZE = 1000
+CELL_SEPARATOR = "\x1f"
 
 
 def current_milli_time():
@@ -44,8 +45,6 @@ def get_result_for_consistency_check(cur, is_dml: bool, has_order_by: bool, has_
     # Returns (cardinality, result_hash). The hash is built incrementally and,
     # when the row order is deterministic, without materializing the whole
     # result set - so a large join result does not have to be held in memory.
-    # The hashed byte stream is identical to md5(''.join(str(cell) ...)) that
-    # earlier versions produced, so hashes stay comparable across runs.
     if is_dml:
         return cur.rowcount, get_md5(f"{cur.rowcount} updates")
 
@@ -65,15 +64,13 @@ def get_result_for_consistency_check(cur, is_dml: bool, has_order_by: bool, has_
                     md5.update(str(column_value).encode('utf-8'))
         return cardinality, md5.hexdigest()
 
-    # no order by - cell values must be sorted for a stable hash, which requires
-    # buffering them; still hash incrementally to avoid the extra full-size
-    # join and encode copies
+    # no order by - sort whole rows, not cells: sorting cells would give the same
+    # hash to rows whose values are paired differently
     str_result = []
     while rows := cur.fetchmany(FETCH_BATCH_SIZE):
         for row in rows:
             cardinality += 1
-            for column_value in row:
-                str_result.append(str(column_value))
+            str_result.append(CELL_SEPARATOR.join(str(column_value) for column_value in row))
 
     str_result.sort()
     md5 = hashlib.md5()
